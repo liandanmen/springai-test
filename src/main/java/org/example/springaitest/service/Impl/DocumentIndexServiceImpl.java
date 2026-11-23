@@ -16,6 +16,7 @@ import org.example.springaitest.service.DocumentIndexService;
 import org.example.springaitest.service.SensitiveWordEngine;
 import org.example.springaitest.service.SensitiveWordService;
 import org.example.springaitest.utils.KbChunking;
+import org.example.springaitest.utils.VectorIds;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -114,7 +115,8 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
             kbChunk.setContent(content);
             kbChunkMapper.insert(kbChunk);                // 自增主键自动回填到 kbChunk.id
 
-            String vectorId = String.valueOf(kbChunk.getId());   // ★ 数据库 id 当向量 id
+            // ★ pgvector 主键是 uuid，不能直接用数字 id，见 VectorIds
+            String vectorId = VectorIds.of(kbChunk.getId());
             kbChunk.setVectorId(vectorId);
             kbChunkMapper.updateById(kbChunk);
 
