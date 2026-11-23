@@ -23,4 +23,14 @@ public class DatabaseConfiguration {
             @Qualifier("businessDataSourceProperties") DataSourceProperties properties) {
         return properties.initializeDataSourceBuilder().build();
     }
+    @Bean
+    @ConfigurationProperties("spring.vector-datasource")
+    public DataSourceProperties vectorDataSourceProperties() {
+        return new DataSourceProperties();
+    }
+    @Bean
+    public DataSource vectorDataSource(
+            @Qualifier("vectorDataSourceProperties") DataSourceProperties properties) {
+        return properties.initializeDataSourceBuilder().build();
+    }
 }

@@ -22,18 +22,12 @@ public record KbProperties(
         /** 检索召回条数 */
         Integer topK,
         /** 相似度阈值，低于该值的块直接丢弃 */
-        Double similarityThreshold,
-        /** 向量索引落盘路径；SimpleVectorStore 是内存实现，靠这个文件避免重启重建 */
-        String indexFile,
-        /** true = 每次启动都从数据库重建索引（会重新调用 embedding） */
-        Boolean rebuildOnStart
+        Double similarityThreshold
 ) {
 
     public KbProperties {
         if (chunkSize == null) chunkSize = 300;
         if (topK == null) topK = 5;
         if (similarityThreshold == null) similarityThreshold = 0.30;
-        if (indexFile == null || indexFile.isBlank()) indexFile = "data/vector-index.json";
-        if (rebuildOnStart == null) rebuildOnStart = false;
     }
 }

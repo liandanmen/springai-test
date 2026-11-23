@@ -29,7 +29,7 @@
     <properties>
         <java.version>21</java.version>
         <mybatis-plus.version>3.5.15</mybatis-plus.version>
-        <spring-ai.version>2.0.1</spring-ai.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
         <springdoc.version>3.1.1</springdoc.version>
         <lombok.version>1.18.46</lombok.version>
     </properties>
@@ -64,6 +64,7 @@
 <!--            <artifactId>spring-ai-tika-document-reader</artifactId>-->
 <!--            <version>2.0.1</version>-->
 <!--        </dependency>-->
+
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
@@ -161,7 +162,15 @@
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
-
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-pgvector-store</artifactId>
+        </dependency>
     </dependencies>
     <dependencyManagement>
         <dependencies>

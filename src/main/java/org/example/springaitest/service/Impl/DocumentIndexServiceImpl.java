@@ -19,7 +19,7 @@ import org.example.springaitest.utils.KbChunking;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.SimpleVectorStore;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -37,7 +37,7 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
     private final KbDocumentMapper kbDocumentMapper;
     private final KbChunkMapper kbChunkMapper;
     private final SensitiveWordService sensitiveWordService;
-    private final SimpleVectorStore vectorStore;
+    private final VectorStore vectorStore;
     private final KbProperties kbProperties;
     @Qualifier("kbAnswerClient")
     private final ChatClient kbAnswerClient;
@@ -140,11 +140,6 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
             throw e;
         } finally {
             kbDocumentMapper.updateById(document);
-        }
-
-        // 新增向量后立刻落盘：否则重启时索引文件还是旧的，新文档"消失"
-        if ("INDEXED".equals(document.getStatus())) {
-            persistIndex();
         }
 
         log.info("索引完成 userId={} 文件名={} documentId={} 字符数={} 原切分块数={} 入库块数={} 丢弃块数={} 状态={} 耗时={}ms",
@@ -296,36 +291,12 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
         kbChunkMapper.delete(Wrappers.<KbChunk>lambdaQuery().eq(KbChunk::getDocumentId, documentId));
         kbDocumentMapper.deleteById(documentId);
 
-        // 删除后同样落盘，否则重启会把已删的文档又加载回来
-        if (!vectorIds.isEmpty()) {
-            persistIndex();
-        }
 
         log.info("删除文档 userId={} documentId={} 文件名={} 删除块数={} 删除向量数={}",
                 userId, documentId, kbDocument.getFileName(), kbChunks.size(), vectorIds.size());
         return MessageConstant.DELETE_SUCCESS;
     }
 
-    /**
-     * 把内存索引落盘。
-     *
-     * <p>{@code SimpleVectorStore} 是内存实现，不落盘的话每次重启都要重新 embedding 全量块。
-     * 落盘失败不影响本次请求（索引还在内存里），只是下次启动要重建，所以这里只记 warn。
-     */
-    private void persistIndex() {
-        try {
-            java.io.File file = new java.io.File(kbProperties.indexFile());
-            java.io.File parent = file.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                log.warn("创建索引目录失败，跳过落盘 dir={}", parent.getAbsolutePath());
-                return;
-            }
-            vectorStore.save(file);
-            log.info("向量索引已落盘 path={} 大小={}KB", file.getAbsolutePath(), file.length() / 1024);
-        } catch (Exception e) {
-            log.warn("向量索引落盘失败，下次启动将重新 embedding", e);
-        }
-    }
 
     private String buildUserMessage(String question, List<KbSearchHit> hits) {
         //拼资料，编号与 refs 下标严格对应（从 1 开始）

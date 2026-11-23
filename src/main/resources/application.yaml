@@ -1,6 +1,5 @@
 server:
   port: 8081
-
 spring:
   application:
     name: springai-test
@@ -41,6 +40,15 @@ spring:
       max-file-size: 2MB
       max-request-size: 4MB
 
+  vector-datasource:
+    url: jdbc:postgresql://${PG_VECTOR_HOST:192.168.88.128}:${PG_VECTOR_PORT:5433}/springai_vectors
+    username: postgres
+    password: ${PG_VECTOR_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      connection-init-sql: SET hnsw.ef_search = 100   # 查询时的搜索宽度，召回/延迟旋钮
+
 springai:
   jwt:
     user-secret-key: ${JWT_USER_SECRET_KEY:}
@@ -51,8 +59,6 @@ springai:
     chunk-size: 300              # 每块 token 上限；评测中 300 的 hit@1 显著优于 500
     top-k: 5                     # 召回条数
     similarity-threshold: 0.30   # 低于该值的块丢弃
-    index-file: data/vector-index.json   # 向量索引落盘路径
-    rebuild-on-start: false      # true = 每次启动强制从数据库重建（会重新调 embedding）
 
 logging:
   level:
