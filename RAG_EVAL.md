@@ -55,7 +55,48 @@ D 组命中率与 A 相同，平均召回从 3.3 降到 2.1（上下文少 36%�
 这是"阈值不能定太高"的实证依据：定高了会把边缘相关的内容过滤掉，
 用户就会遇到"文档里明明有，它却说找不到"。
 
-## 4. 已知局限
+## 4. 向量库迁移后的回归（pgvector）
+
+第 2 节的评测**不经过向量库**：它自己调 embedding 接口 + 手写余弦，测的是"分块 + 精确 KNN"。
+换成 pgvector（HNSW 近似检索）之后，必须重新验证**生产路径**有没有退化，
+否则"换库"这件事没有任何数据支撑。
+
+新增 `PgVectorRetrievalEvalTests`：直接调用 `VectorStore.similaritySearch()`，
+走的就是线上那条路（pgvector → HNSW → 阈值过滤）。
+
+同一套语料、同一批问题、同一组参数（300 / 5 / 0.30）：
+
+| 路径 | 块数 | 平均召回 | hit@1 | hit@3 | 空召回 |
+|---|---|---|---|---|---|
+| 离线基线（精确余弦） | 7 | 3.3 | 93% | 100% | 0 |
+| **生产路径（pgvector + HNSW）** | 7 | 3.9 | 93% (14/15) | 100% (15/15) | 0 |
+
+**结论：换库没有导致召回退化。** hit@1 / hit@3 与精确检索完全一致，
+最低召回分数 0.309 ≥ 阈值 0.30，说明阈值过滤在 PG 侧同样生效。
+
+同时验证了多租户隔离：给两个租户写入**内容完全相同**的两条向量（相似度都是 1.0），
+带 `filterExpression("userId == '1'")` 检索时各自只返回自己那条——
+说明过滤是**下推到 SQL 的 pre-filter**，而不是先取 topK 再在应用层筛
+（后者在小租户上会返回空，是典型的多租户 RAG 事故）。
+
+复现：
+
+```bash
+mvn test -Dtest=PgVectorRetrievalEvalTests
+```
+
+需要环境变量 `PG_VECTOR_PASSWORD` + `MYSQL_PASSWORD` + `OPENAI_API_KEY`，
+缺任意一个会自动跳过；测试用独立表 `vector_store_eval` / `vector_store_eval_filter`，
+跑完 `DROP`，**不会碰生产表 `vector_store`**。
+
+### 踩到的坑：`initializeSchema(true)` 不一定建表
+
+指定自定义 `vectorTableName` 时，`PgVectorStore` 的 `initializeSchema(true)`
+实测**没有**创建出表，直接 `add()` 会报 `relation "public.xxx" does not exist`。
+所以评测里改为显式执行建表 + 建 HNSW 索引的 DDL，再把 `initializeSchema` 关掉。
+换表名时请照抄这套 DDL，不要指望自动建表。
+
+## 5. 已知局限
 
 - 语料是自建的，不是你真实业务文档；换真实文档需要重新标注评测集
 - 只有 3 篇文档、15 条问题，统计意义有限，结论是"方向性"的而非"精确的"
@@ -63,7 +104,7 @@ D 组命中率与 A 相同，平均召回从 3.3 降到 2.1（上下文少 36%�
   后者需要人工打分或 LLM-as-judge，成本更高
 - 关键词命中是粗粒度判定，无法区分"召回了同一章节的不同段落"
 
-## 5. 复现方式
+## 6. 复现方式
 
 ```bash
 # 需要 OPENAI_API_KEY（和 application.yaml 里同一个）
