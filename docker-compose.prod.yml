@@ -131,8 +131,8 @@ services:
 
   web:
     build:
-      # 前端仓库和本仓库放在同一级目录（见 DEPLOY.md）
-      context: ../aifirst-test
+      # 前端目录名可能不同（本地 aifirst-test，服务器上也可以是别的），用 .env 里的 FRONTEND_DIR 覆盖
+      context: ${FRONTEND_DIR:-../aifirst-test}
       dockerfile: Dockerfile
       args:
         # 空字符串 => 前端走同源相对路径，由 Nginx 反代；换 IP/域名都不用重新打包
