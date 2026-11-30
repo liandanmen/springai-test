@@ -1,0 +1,154 @@
+# 生产编排：MySQL + Redis + pgvector + 后端 + 前端（Nginx）
+# 用法：cp .env.prod.example .env && 填写后 docker compose -f docker-compose.prod.yml up -d --build
+# 说明：application.yaml 里的 Redis / PG / MySQL 地址全部由下面的环境变量覆盖
+
+name: springai-kb
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: kb-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=50
+      - --performance-schema=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: springai
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks: [kb-net]
+    # 只在服务器内部访问，不映射到宿主机（要临时连库排查时再放开）
+    # ports: ["3306:3306"]
+
+  redis:
+    image: redis:7-alpine
+    container_name: kb-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD}
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --appendonly
+      - "no"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [kb-net]
+
+  pgvector:
+    image: pgvector/pgvector:pg17
+    container_name: kb-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_VECTOR_PASSWORD}
+      POSTGRES_DB: springai_vectors
+      TZ: Asia/Shanghai
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=20
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d springai_vectors"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [kb-net]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kb-app
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      pgvector:
+        condition: service_healthy
+    environment:
+      # —— 业务库（MySQL 容器名即主机名）——
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: springai
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      # —— 缓存 ——
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # —— 向量库 ——
+      PG_VECTOR_HOST: pgvector
+      PG_VECTOR_PORT: "5432"
+      PG_VECTOR_PASSWORD: ${PG_VECTOR_PASSWORD}
+      # —— 大模型 / 鉴权 ——
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      JWT_USER_SECRET_KEY: ${JWT_USER_SECRET_KEY}
+      # —— 生产环境把调试日志关掉，否则磁盘和性能都受影响 ——
+      LOGGING_LEVEL_ORG_EXAMPLE_SPRINGAITEST: INFO
+      LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_AI_CHAT_CLIENT_ADVISOR: INFO
+      SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE: 10MB
+      SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE: 12MB
+      JAVA_TOOL_OPTIONS: >-
+        -Xms256m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC
+        -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp
+      TZ: Asia/Shanghai
+    expose:
+      - "8081"
+    networks: [kb-net]
+
+  web:
+    build:
+      # 前端仓库和本仓库放在同一级目录（见 DEPLOY.md）
+      context: ../aifirst-test
+      dockerfile: Dockerfile
+      args:
+        # 空字符串 => 前端走同源相对路径，由 Nginx 反代；换 IP/域名都不用重新打包
+        VITE_API_BASE_URL: ""
+    container_name: kb-web
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "8080:80"
+    networks: [kb-net]
+
+volumes:
+  mysql-data:
+  pg-data:
+
+networks:
+  kb-net:
+    driver: bridge

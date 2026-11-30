@@ -3,3 +3,6 @@ target/
 *.iml
 .vscode/
 
+
+# 部署密钥，绝不入库
+.env
