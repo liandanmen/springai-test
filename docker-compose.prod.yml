@@ -157,7 +157,8 @@ services:
     depends_on:
       - app
     ports:
-      - "8080:80"
+      # 默认 8080；服务器上可在 .env 里改 WEB_PORT=80，直接用 http://IP 访问
+      - "${WEB_PORT:-8080}:80"
     networks: [kb-net]
 
 volumes:
