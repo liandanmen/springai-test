@@ -4,7 +4,7 @@ spring:
   application:
     name: springai-test
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:springai}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DATABASE:springai}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: root
     password: ${MYSQL_PASSWORD}
   flyway:
@@ -41,7 +41,9 @@ spring:
       max-request-size: 4MB
 
   vector-datasource:
-    url: jdbc:postgresql://${PG_VECTOR_HOST:192.168.88.128}:${PG_VECTOR_PORT:5433}/springai_vectors
+    # 本地开发默认连虚拟机上的 pgvector（静态 IP，见 /etc/netplan/00-static-ip.yaml）
+    # 换机器时用环境变量 PG_VECTOR_HOST 覆盖，不要改这里
+    url: jdbc:postgresql://${PG_VECTOR_HOST:192.168.88.50}:${PG_VECTOR_PORT:5433}/springai_vectors
     username: postgres
     password: ${PG_VECTOR_PASSWORD:}
     driver-class-name: org.postgresql.Driver
@@ -59,6 +61,16 @@ springai:
     chunk-size: 300              # 每块 token 上限；评测中 300 的 hit@1 显著优于 500
     top-k: 5                     # 召回条数
     similarity-threshold: 0.30   # 低于该值的块丢弃
+  # 限流与配额：接口按成本分级，别一刀切
+  rate-limit:
+    ask-per-minute: ${RATE_LIMIT_ASK_PER_MINUTE:10}
+    search-per-minute: ${RATE_LIMIT_SEARCH_PER_MINUTE:30}
+    upload-per-ten-minutes: ${RATE_LIMIT_UPLOAD_PER_TEN_MINUTES:5}
+    soup-per-minute: ${RATE_LIMIT_SOUP_PER_MINUTE:20}
+    chat-per-minute: ${RATE_LIMIT_CHAT_PER_MINUTE:20}
+    # 全局每天允许的大模型/向量化调用总次数，<=0 表示不限制。
+    # 公网 demo 一定要设，否则别人注册多个账号就能把你的百炼额度刷光。
+    global-daily-llm-calls: ${RATE_LIMIT_GLOBAL_DAILY_LLM_CALLS:300}
 
 logging:
   level:

@@ -23,6 +23,7 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
@@ -46,7 +47,16 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
     /*
      * 文档索引服务
      * 负责将文档索引到向量数据库
+     *
+     * 为什么加 @Transactional：
+     *   kb_document 和 kb_chunk 在 MySQL，向量在 PostgreSQL，两个库没法放进一个本地事务。
+     *   如果不加事务，向量化（调百炼接口）失败时，MySQL 里的文档和分块已经提交了，
+     *   列表里会出现一篇"存在但永远检索不到"的幽灵文档——之前就踩过这个坑。
+     *   加上事务后，异常会让 MySQL 的写入整体回滚，用户看到的是"上传失败"，列表里什么都不留。
+     *
+     * 注意：向量库不在这个事务里，所以下面 catch 里还要手动删一次残留向量（补偿）。
      * */
+    @Transactional(rollbackFor = Exception.class)
     public KbIndexResult index(Long userId, String fileName, String rawContent) {
         long start = System.currentTimeMillis();
         log.info("开始索引 userId={} 文件名={} 原始字符数={}",
@@ -130,19 +140,22 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
                             "chunkIndex", i)));                      // ★ 用 i
         }
         // 6+7. 批量加向量（★ 只调一次！调两次 = 重复 embedding + 重复向量 + 双倍计费）
-        // 假如向量接口超时，文档库已经写入但是向量库没有 → 标记 FAILED
+        // 向量化失败时：MySQL 由 @Transactional 回滚，向量库需要手动补偿删除
         try {
             if (!vectorDocs.isEmpty()) {
                 vectorStore.add(vectorDocs);
             }
-            document.setStatus("INDEXED");
         } catch (Exception e) {
-            document.setStatus("FAILED");
-            log.error("向量化失败 userId={} documentId={} 块数={}", userId, documentId, vectorDocs.size(), e);
-            throw e;
-        } finally {
-            kbDocumentMapper.updateById(document);
+            log.error("向量化失败，本次索引整体回滚 userId={} documentId={} 块数={}",
+                    userId, documentId, vectorDocs.size(), e);
+            // 补偿：vectorStore.add 可能写进去了一部分，按 id 尽力删掉，删不掉就留日志
+            deleteVectorsQuietly(vectorDocs.stream().map(Document::getId).toList());
+            // 抛 BaseException 而不是原异常：让用户看到一句人话，异常细节留在日志里
+            throw new BaseException("文档向量化失败，请稍后重试");
         }
+
+        document.setStatus("INDEXED");
+        kbDocumentMapper.updateById(document);
 
         log.info("索引完成 userId={} 文件名={} documentId={} 字符数={} 原切分块数={} 入库块数={} 丢弃块数={} 状态={} 耗时={}ms",
                 userId, fileName, documentId, cleanedContent.length(), chunks.size(),
@@ -272,7 +285,26 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
                 .toList();
     }
 
+    /** 尽力删除向量；失败只记日志，不能因为"清理失败"掩盖掉真正的原始错误 */
+    private void deleteVectorsQuietly(List<String> vectorIds) {
+        if (vectorIds == null || vectorIds.isEmpty()) {
+            return;
+        }
+        try {
+            vectorStore.delete(vectorIds);
+        } catch (Exception cleanupError) {
+            log.warn("清理残留向量失败，可能产生孤儿向量 vectorIds={}", vectorIds, cleanupError);
+        }
+    }
+
     //文档删除
+    /*
+     * 先删向量、再删 MySQL，两步都放在事务里。
+     * 顺序不能反：如果先删 MySQL 再删向量，删向量失败时向量还在，
+     * 检索会命中一群"文档已经不存在"的片段，组装提示词时 fileName 是 null。
+     * 反过来删，最坏情况是"文档还在、向量没了"，重试一次删除就能恢复。
+     * */
+    @Transactional(rollbackFor = Exception.class)
     public String delete(Long userId,Long documentId){
         //首先校验
         KbDocument kbDocument = kbDocumentMapper.selectOne(Wrappers.<KbDocument>lambdaQuery()

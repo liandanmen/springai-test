@@ -6,14 +6,14 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.example.springaitest.handler.JwtAuthenticationInterceptor;
-import org.example.springaitest.handler.AiChatRateLimitInterceptor;
+import org.example.springaitest.handler.RateLimitInterceptor;
 
 
 
 @Configuration
 public class WebConfiguration implements WebMvcConfigurer {
     private final JwtAuthenticationInterceptor jwtAuthenticationInterceptor;
-    private final AiChatRateLimitInterceptor aiChatRateLimitInterceptor;
+    private final RateLimitInterceptor rateLimitInterceptor;
 
     /**
      * 允许跨域的来源，逗号分隔。
@@ -26,18 +26,17 @@ public class WebConfiguration implements WebMvcConfigurer {
     private String[] allowedOrigins;
 
     public WebConfiguration(JwtAuthenticationInterceptor jwtAuthenticationInterceptor,
-                            AiChatRateLimitInterceptor aiChatRateLimitInterceptor) {
+                            RateLimitInterceptor rateLimitInterceptor) {
         this.jwtAuthenticationInterceptor = jwtAuthenticationInterceptor;
-        this.aiChatRateLimitInterceptor = aiChatRateLimitInterceptor;
+        this.rateLimitInterceptor = rateLimitInterceptor;
     }
 
     @Override
     public void addInterceptors(org.springframework.web.servlet.config.annotation.InterceptorRegistry registry) {
         registry.addInterceptor(jwtAuthenticationInterceptor).addPathPatterns("/api/**").order(0);
-        // /api/kb/chat 已删除；文档问答同样消耗 token，纳入限流
-        registry.addInterceptor(aiChatRateLimitInterceptor)
-                .addPathPatterns("/api/ai/chat", "/api/kb/ask", "/api/kb/ask/stream").order(1);
-        registry.addInterceptor(aiChatRateLimitInterceptor).addPathPatterns("/api/soup/guess").order(2);
+        // 限流要读 userId（JWT 拦截器放进去的），所以必须排在 order 0 之后。
+        // 具体哪个接口限多少，在 RateLimitInterceptor 的 rules 表里配。
+        registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**").order(1);
     }
 
     @Override

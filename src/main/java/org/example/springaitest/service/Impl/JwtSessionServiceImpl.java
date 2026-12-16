@@ -16,12 +16,12 @@ import java.util.Map;
 @Service
 public class JwtSessionServiceImpl implements JwtSessionService {
     private static final String KEY_PREFIX = "auth:jwt:user:";
-    //增加对话限流
-    private static final DefaultRedisScript<Long> ROTATE_SCRIPT;
+    // 原子轮换 + 宽限期，脚本直接返回"客户端接下来该用的 token"，返回 null 表示拒绝
+    private static final DefaultRedisScript<String> ROTATE_SCRIPT;
     static {
         ROTATE_SCRIPT=new DefaultRedisScript<>();
         ROTATE_SCRIPT.setLocation(new ClassPathResource("RedisUserLogin.lua"));
-        ROTATE_SCRIPT.setResultType(Long.class);
+        ROTATE_SCRIPT.setResultType(String.class);
     }
 
     @Autowired
@@ -41,9 +41,9 @@ public class JwtSessionServiceImpl implements JwtSessionService {
     @Override
     public String rotate(Long userId, String username, String currentToken) {
         String nextToken = createToken(userId, username);
-        Long rotated = redisTemplate.execute(ROTATE_SCRIPT, List.of(key(userId)), currentToken, nextToken,
+        // 脚本返回客户端接下来应使用的 token；null 表示这个 token 已经无效，需要重新登录
+        return redisTemplate.execute(ROTATE_SCRIPT, List.of(key(userId)), currentToken, nextToken,
                 Long.toString(jwtProperties.getUserTtl()));
-        return Long.valueOf(1).equals(rotated) ? nextToken : null;
     }
 
     //生成token
