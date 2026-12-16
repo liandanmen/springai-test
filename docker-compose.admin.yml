@@ -1,0 +1,15 @@
+# 管理用途覆盖文件：把数据库端口只绑定到服务器本机回环地址（127.0.0.1）。
+#
+# 作用：DBeaver 通过 SSH 隧道连过来看数据，公网依然访问不到数据库。
+# 用法：
+#   docker compose -f docker-compose.prod.yml -f docker-compose.admin.yml up -d
+#
+# 不需要看数据时，去掉 -f docker-compose.admin.yml 再 up -d 即可关闭映射。
+services:
+  mysql:
+    ports:
+      - "127.0.0.1:3307:3306"
+
+  pgvector:
+    ports:
+      - "127.0.0.1:5433:5432"
