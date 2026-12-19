@@ -76,9 +76,9 @@ public class UserAuthServiceImpl implements UserAuthService {
         }
 
         // 记录最近登录时间（管理端用户列表展示用）
-        userAccountMapper.update(null, Wrappers.<UserAccount>lambdaUpdate()
-                .eq(UserAccount::getId, account.getId())
-                .set(UserAccount::getLastLoginAt, LocalDateTime.now()));
+        // 用 updateById 而不是 lambdaUpdate：单测是 mock mapper、没有 MyBatis lambda 缓存
+        account.setLastLoginAt(LocalDateTime.now());
+        userAccountMapper.updateById(account);
 
         return createLoginResult(account.getId(), account.getUsername(),
                 account.getRole() == null ? "USER" : account.getRole());

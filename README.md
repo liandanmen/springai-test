@@ -182,8 +182,20 @@ mvn test                       # 52 个用例
 | POST | `/api/kb/ask/stream` | 问答（SSE 流式） |
 | POST | `/api/ai/chat` | AI 对话 |
 | POST | `/api/soup/*` | 海龟汤出题 / 提问 / 揭底 / 历史 |
+| GET | `/api/admin/users` | 管理员：查看全部用户（含 role/status/时间） |
+| POST | `/api/admin/users` | 管理员：创建用户 `{username,password,role}` |
+| PUT | `/api/admin/users/{id}` | 管理员：改 `role` / `status` / `password` |
+| DELETE | `/api/admin/users/{id}` | 管理员：删除用户 |
 
 统一响应体：`{"code":1|0, "data":..., "msg":...}`。
+
+### 用户管理（课程要求）
+
+- `app_user` 表在 V7 迁移中新增 `role`（USER / ADMIN）、`status`（ACTIVE / DISABLED）、`created_at`、`last_login_at`。
+- 首次启动 `AdminBootstrap` 自动创建初始管理员：`admin / Admin@123456`（可用环境变量 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 覆盖，上线请修改）。
+- 管理员接口由 `AdminUserInterceptor` 按数据库角色 + 状态实时校验；普通用户访问返回 403。
+- 登录时若 `status=DISABLED` 返回「账号已被禁用，请联系管理员」；管理员不能禁用/降级/删除当前登录账号。
+- 安卓原生客户端：`D:\codeidea\xinghe-android`（Java + XML，登录注册 + 知识库 + 用户管理）。
 
 ### 限流额度
 
