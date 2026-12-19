@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.example.springaitest.handler.AdminUserInterceptor;
 import org.example.springaitest.handler.JwtAuthenticationInterceptor;
 import org.example.springaitest.handler.RateLimitInterceptor;
 
@@ -14,6 +15,7 @@ import org.example.springaitest.handler.RateLimitInterceptor;
 public class WebConfiguration implements WebMvcConfigurer {
     private final JwtAuthenticationInterceptor jwtAuthenticationInterceptor;
     private final RateLimitInterceptor rateLimitInterceptor;
+    private final AdminUserInterceptor adminUserInterceptor;
 
     /**
      * 允许跨域的来源，逗号分隔。
@@ -26,9 +28,11 @@ public class WebConfiguration implements WebMvcConfigurer {
     private String[] allowedOrigins;
 
     public WebConfiguration(JwtAuthenticationInterceptor jwtAuthenticationInterceptor,
-                            RateLimitInterceptor rateLimitInterceptor) {
+                            RateLimitInterceptor rateLimitInterceptor,
+                            AdminUserInterceptor adminUserInterceptor) {
         this.jwtAuthenticationInterceptor = jwtAuthenticationInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
+        this.adminUserInterceptor = adminUserInterceptor;
     }
 
     @Override
@@ -37,6 +41,10 @@ public class WebConfiguration implements WebMvcConfigurer {
         // 限流要读 userId（JWT 拦截器放进去的），所以必须排在 order 0 之后。
         // 具体哪个接口限多少，在 RateLimitInterceptor 的 rules 表里配。
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**").order(1);
+        // 管理员接口：JWT 通过后再查数据库角色，必须排在 order 0 之后
+        registry.addInterceptor(adminUserInterceptor)
+                .addPathPatterns("/api/admin/**")
+                .order(2);
     }
 
     @Override

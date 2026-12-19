@@ -72,6 +72,13 @@ springai:
     # 公网 demo 一定要设，否则别人注册多个账号就能把你的百炼额度刷光。
     global-daily-llm-calls: ${RATE_LIMIT_GLOBAL_DAILY_LLM_CALLS:300}
 
+# 初始管理员账号：首次启动时若不存在会自动创建（AdminBootstrap）
+# 演示用默认密码 Admin@123456，上线请在 .env 里通过 ADMIN_PASSWORD 覆盖
+app:
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    password: ${ADMIN_PASSWORD:Admin@123456}
+
 logging:
   level:
     org.springframework.ai.chat.client.advisor: DEBUG

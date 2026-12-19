@@ -13,6 +13,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+
 @Service
 public class UserAuthServiceImpl implements UserAuthService {
 
@@ -41,13 +43,15 @@ public class UserAuthServiceImpl implements UserAuthService {
         UserAccount newAccount = new UserAccount();
         newAccount.setUsername(username);
         newAccount.setPasswordHash(passwordHash);
+        newAccount.setRole("USER");
+        newAccount.setStatus("ACTIVE");
         try {
             userAccountMapper.insert(newAccount);
         } catch (DuplicateKeyException exception) {
             throw new BaseException("用户名已被注册");
         }
 
-        return createLoginResult(newAccount.getId(), username);
+        return createLoginResult(newAccount.getId(), username, "USER");
     }
 
     @Override
@@ -67,17 +71,27 @@ public class UserAuthServiceImpl implements UserAuthService {
         if (account == null || !passwordEncoder.matches(credentials.password(), account.getPasswordHash())) {
             throw new BaseException("用户名或密码错误");
         }
+        if ("DISABLED".equalsIgnoreCase(account.getStatus())) {
+            throw new BaseException("账号已被禁用，请联系管理员");
+        }
 
-        return createLoginResult(account.getId(), account.getUsername());
+        // 记录最近登录时间（管理端用户列表展示用）
+        userAccountMapper.update(null, Wrappers.<UserAccount>lambdaUpdate()
+                .eq(UserAccount::getId, account.getId())
+                .set(UserAccount::getLastLoginAt, LocalDateTime.now()));
+
+        return createLoginResult(account.getId(), account.getUsername(),
+                account.getRole() == null ? "USER" : account.getRole());
     }
 
-    private UserLogin createLoginResult(Long userId, String username) {
+    private UserLogin createLoginResult(Long userId, String username, String role) {
         String token = jwtSessionService.issue(userId, username);
 
         return UserLogin.builder()
                 .id(userId)
                 .username(username)
                 .token(token)
+                .role(role)
                 .build();
     }
 
