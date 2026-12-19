@@ -10,8 +10,10 @@ import org.example.springaitest.exception.BaseException;
 import org.example.springaitest.dto.*;
 import org.example.springaitest.mapper.KbChunkMapper;
 import org.example.springaitest.mapper.KbDocumentMapper;
+import org.example.springaitest.mapper.KbQaRecordMapper;
 import org.example.springaitest.pojo.KbChunk;
 import org.example.springaitest.pojo.KbDocument;
+import org.example.springaitest.pojo.KbQaRecord;
 import org.example.springaitest.service.DocumentIndexService;
 import org.example.springaitest.service.SensitiveWordEngine;
 import org.example.springaitest.service.SensitiveWordService;
@@ -25,8 +27,10 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -38,9 +42,13 @@ import static org.example.springaitest.constant.MessageConstant.EMPTY_ANSWER;
 public class DocumentIndexServiceImpl implements DocumentIndexService {
     private final KbDocumentMapper kbDocumentMapper;
     private final KbChunkMapper kbChunkMapper;
+    private final KbQaRecordMapper kbQaRecordMapper;
+    private final ObjectMapper objectMapper;
     private final SensitiveWordService sensitiveWordService;
     private final VectorStore vectorStore;
     private final KbProperties kbProperties;
+
+    private static final DateTimeFormatter QA_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     @Qualifier("kbAnswerClient")
     private final ChatClient kbAnswerClient;
 
@@ -239,8 +247,10 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
         //首先检索
         List<KbSearchHit> searchHits = search(userId, trim);
         if (searchHits.isEmpty()) {   //未检索到直接返回不调模型
-            log.info("问答结束（未召回，未调用模型）userId={} 耗时={}ms",
-                    userId, System.currentTimeMillis() - start);
+            long elapsed = System.currentTimeMillis() - start;
+            log.info("问答结束（未召回，未调用模型）userId={} 耗时={}ms", userId, elapsed);
+            // 没召回也记一条历史，方便回看"问了但没答案"的问题
+            recordQa(userId, trim, EMPTY_ANSWER, false, List.of(), elapsed);
             return new KbAskResponse(false, EMPTY_ANSWER, List.of());  //集合类型不能返回null，前端回NPE
         }
 
@@ -253,10 +263,69 @@ public class DocumentIndexServiceImpl implements DocumentIndexService {
 
         // 模型引用了资料 → 说明它找到了依据
         boolean cited = answer != null && answer.matches("(?s).*\\[\\d+\\].*");
+        long elapsed = System.currentTimeMillis() - start;
         log.info("问答完成 userId={} 召回={} 有引用={} 答案长度={} 耗时={}ms",
                 userId, searchHits.size(), cited,
-                answer == null ? 0 : answer.length(), System.currentTimeMillis() - start);
-        return new KbAskResponse(cited, answer, cited ? searchHits : List.of());
+                answer == null ? 0 : answer.length(), elapsed);
+        List<KbSearchHit> citedHits = cited ? searchHits : List.of();
+        recordQa(userId, trim, answer, cited, citedHits, elapsed);
+        return new KbAskResponse(cited, answer, citedHits);
+    }
+
+    /**
+     * 写一条文档问答历史（kb_qa_record）。
+     * 历史记录只是"附带功能"：写入失败绝不能影响回答本身，所以内部捕获异常只记日志。
+     */
+    @Override
+    public void recordQa(Long userId, String question, String answer, boolean found,
+                         List<KbSearchHit> sources, long elapsedMs) {
+        try {
+            KbQaRecord record = new KbQaRecord();
+            record.setUserId(userId);
+            record.setQuestion(question);
+            record.setAnswer(answer);
+            record.setFound(found);
+            record.setSourceCount(sources == null ? 0 : sources.size());
+            if (sources != null && !sources.isEmpty()) {
+                // 只存引用的元信息，不重复存原文正文（原文在 kb_chunk 里）
+                List<Map<String, Object>> brief = sources.stream().map(h -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("index", h.index());
+                    m.put("documentId", h.documentId());
+                    m.put("fileName", h.fileName());
+                    m.put("chunkIndex", h.chunkIndex());
+                    m.put("score", h.score());
+                    return m;
+                }).toList();
+                record.setSourceJson(objectMapper.writeValueAsString(brief));
+            }
+            record.setElapsedMs((int) Math.min(Integer.MAX_VALUE, Math.max(0, elapsedMs)));
+            kbQaRecordMapper.insert(record);
+        } catch (Exception e) {
+            log.warn("记录文档问答历史失败 userId={} 问题长度={}",
+                    userId, question == null ? 0 : question.length(), e);
+        }
+    }
+
+    @Override
+    public List<KbQaRecordVO> qaHistory(Long userId, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        List<KbQaRecord> records = kbQaRecordMapper.selectList(
+                Wrappers.<KbQaRecord>lambdaQuery()
+                        .eq(KbQaRecord::getUserId, userId)
+                        .orderByDesc(KbQaRecord::getId)
+                        .last("LIMIT " + safeLimit));
+        return records.stream()
+                .map(r -> new KbQaRecordVO(
+                        r.getId(),
+                        r.getQuestion(),
+                        r.getAnswer(),
+                        Boolean.TRUE.equals(r.getFound()),
+                        r.getSourceCount() == null ? 0 : r.getSourceCount(),
+                        r.getSourceJson(),
+                        r.getElapsedMs(),
+                        r.getCreatedAt() == null ? null : r.getCreatedAt().format(QA_TIME_FMT)))
+                .toList();
     }
 
     @Override

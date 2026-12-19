@@ -78,6 +78,7 @@ public class KbController {
         }
 
         String question = request.question().trim();
+        long start = System.currentTimeMillis();
         //首先检索(同步，等待200ms)
         List<KbSearchHit> searchHits = documentIndexService.search(userId, question);
         /*ServerSentEvent<String> refsEvent= ServerSentEvent.builder(
@@ -92,17 +93,39 @@ public class KbController {
                 "").event("done").build();
 
         if (searchHits.isEmpty()) {   //未检索到直接返回不调模型
+            documentIndexService.recordQa(userId, question, MessageConstant.EMPTY_ANSWER, false,
+                    List.of(), System.currentTimeMillis() - start);
             return Flux.just(refsEvent,
                     ServerSentEvent.builder(MessageConstant.EMPTY_ANSWER).event("message").build(),
                     doneEvent);
         }
 
         //有依据，调模型
+        // 流式回答要把每个 token 拼起来，结束后写一条文档问答历史（kb_qa_record）
+        StringBuilder answerBuffer = new StringBuilder();
         Flux<ServerSentEvent<String>> flux = documentIndexService.askStream(question, searchHits)
-                .map(s -> ServerSentEvent.builder(s).event("message").build())
+                .map(s -> {
+                    answerBuffer.append(s);
+                    return ServerSentEvent.builder(s).event("message").build();
+                })
                 //错误处理
-                .onErrorResume(ex -> Flux.just(ServerSentEvent.builder("生成中断" + ex.getMessage()).event("error").build()));
+                .onErrorResume(ex -> Flux.just(ServerSentEvent.builder("生成中断" + ex.getMessage()).event("error").build()))
+                .doOnComplete(() -> {
+                    String answer = answerBuffer.toString();
+                    boolean cited = answer.matches("(?s).*\\[\\d+\\].*");
+                    documentIndexService.recordQa(userId, question, answer, cited,
+                            cited ? searchHits : List.of(), System.currentTimeMillis() - start);
+                });
         return Flux.concat(Flux.just(refsEvent), flux, Flux.just(doneEvent));
+    }
+
+    /** 文档问答历史记录（按时间倒序，最多 limit 条，默认 20） */
+    @GetMapping("/qa-records")
+    @Operation(summary = "文档问答历史记录")
+    public Result<List<KbQaRecordVO>> qaRecords(
+            @RequestAttribute(JwtAuthenticationInterceptor.USER_ID_ATTRIBUTE) Long userId,
+            @RequestParam(value = "limit", required = false, defaultValue = "20") int limit) {
+        return Result.success(documentIndexService.qaHistory(userId, limit));
     }
 
     //文档列表

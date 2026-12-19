@@ -180,6 +180,7 @@ mvn test                       # 52 个用例
 | POST | `/api/kb/search` | 只检索不生成，用于调参与排错 |
 | POST | `/api/kb/ask` | 问答（一次性返回） |
 | POST | `/api/kb/ask/stream` | 问答（SSE 流式） |
+| GET | `/api/kb/qa-records?limit=20` | 当前用户的文档问答历史（按时间倒序） |
 | POST | `/api/ai/chat` | AI 对话 |
 | POST | `/api/soup/*` | 海龟汤出题 / 提问 / 揭底 / 历史 |
 | GET | `/api/admin/users` | 管理员：查看全部用户（含 role/status/时间） |
@@ -188,6 +189,26 @@ mvn test                       # 52 个用例
 | DELETE | `/api/admin/users/{id}` | 管理员：删除用户 |
 
 统一响应体：`{"code":1|0, "data":..., "msg":...}`。
+
+### 文档问答历史（V8）
+
+`V8__kb_qa_record.sql` 新建 `kb_qa_record` 表，记录每次文档问答（`/api/kb/ask` 和 `/api/kb/ask/stream` 都写）：
+
+| 列 | 说明 |
+|---|---|
+| id | 自增主键 |
+| user_id | 提问用户（按用户隔离，带 `(user_id, created_at)` 和 `(user_id, id)` 索引） |
+| question / answer | 问题与回答正文 |
+| found | 是否引用到文档依据（1 有 / 0 无） |
+| source_count | 引用来源数量 |
+| source_json | 引用来源快照 JSON（index/documentId/fileName/chunkIndex/score，不含正文） |
+| elapsed_ms | 问答耗时（毫秒） |
+| created_at | 提问时间，默认当前时间 |
+
+- 写入失败只打 WARN 日志，不影响问答本身返回。
+- 未召回到任何文档的提问也会记录（found=0，answer 为固定提示）。
+- 历史查询：`GET /api/kb/qa-records?limit=20`（limit 1~100，默认 20，按 id 倒序）。
+- 流式回答在 `doOnComplete` 时把累积的 answer 写入，成功/失败引用判断与一次性问答一致。
 
 ### 用户管理（课程要求）
 
